@@ -1,124 +1,122 @@
-# MCP Server
+# MCP File Inspector
 
-This README was created using the C# MCP server project template.
-It demonstrates how you can easily create an MCP server using C# and publish it as a NuGet package.
+Servidor local de lectura por stdio para una única sesión de revisión. No abre un puerto HTTP. La aplicación que lo inicia administra los repositorios y entrega su alcance antes del arranque; el modelo no dispone de herramientas para modificarlo.
 
-The MCP server is built as a self-contained application and does not require the .NET runtime to be installed on the target machine.
-However, since it is self-contained, it must be built for each target platform separately.
-By default, the template is configured to build for:
-* `win-x64`
-* `win-arm64`
-* `osx-arm64`
-* `linux-x64`
-* `linux-arm64`
-* `linux-musl-x64`
+## Alcance de esta fase
 
-If your users require more platforms to be supported, update the list of runtime identifiers in the project's `<RuntimeIdentifiers />` element.
+Implementado:
 
-See [aka.ms/nuget/mcp/guide](https://aka.ms/nuget/mcp/guide) for the full guide.
+- Contexto inmutable recibido mediante un archivo de sesión del host.
+- Repositorios fuera de appsettings.json.
+- Filtros de lectura aplicados también a solicitudes directas, no solo a listados.
+- Validación de límites de directorio, rutas absolutas, streams alternativos y enlaces que escapen de la raíz autorizada.
+- Cancelación, límite de llamadas, plazo por sesión y presupuesto de contenido UTF-8.
+- Contenido literal con sangría, rangos inclusivos de líneas y SHA-256 del contenido devuelto.
+- Metadatos explícitos cuando una lectura, listado o búsqueda es parcial.
+- Resumen de consultas y consumo ligado al identificador de revisión.
 
-## Checklist before publishing to NuGet.org
+Las herramientas actuales consultan el **directorio de trabajo**. La sesión conserva los SHA base y target, pero aún no existen herramientas para leerlos desde Git. La siguiente fase incorpora esa lectura y las instrucciones privadas de Azure Storage. No debe presentarse una lectura actual como evidencia verificada del target.
 
-- Test the MCP server locally using the steps below.
-- Update the package metadata in the .csproj file, in particular the `<PackageId>`.
-- Update `.mcp/server.json` to declare your MCP server's inputs.
-  - See [configuring inputs](https://aka.ms/nuget/mcp/guide/configuring-inputs) for more details.
-- Pack the project using `dotnet pack`.
+## Datos entregados por el host
 
-The `bin/Release` directory will contain the package file (.nupkg), which can be [published to NuGet.org](https://learn.microsoft.com/nuget/nuget-org/publish-a-package).
-
-## Developing locally
-
-To test this MCP server from source code (locally) without using a built MCP server package, you can configure your IDE to run the project directly using `dotnet run`.
+El host prepara los repositorios y crea un JSON temporal de sesión, fuera de las carpetas expuestas. Ejemplo:
 
 ```json
 {
-  "servers": {
-    "McpFileInspector": {
-      "type": "stdio",
-      "command": "dotnet",
-      "args": [
-        "run",
-        "--project",
-        "<PATH TO PROJECT DIRECTORY>"
-      ]
+  "reviewRequestId": "11111111-1111-4111-8111-111111111111",
+  "repositories": [
+    {
+      "repositoryId": "22222222-2222-4222-8222-222222222222",
+      "name": "RepositoryAlias",
+      "localPath": "C:/path/to/prepared/repository",
+      "baseCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "targetCommit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     }
-  }
+  ]
 }
 ```
 
-Refer to the VS Code or Visual Studio documentation for more information on configuring and using MCP servers:
+El ejemplo completo está en ../Templates/review-session.example.json. Sustituya ruta, identificadores y SHA por valores reales. Las rutas deben ser absolutas y existir; los SHA deben ser completos de 40 o 64 caracteres hexadecimales. Esta fase valida su formato, no su existencia en Git.
 
-- [Use MCP servers in VS Code](https://code.visualstudio.com/docs/copilot/chat/mcp-servers)
-- [Use MCP servers in Visual Studio](https://learn.microsoft.com/visualstudio/ide/mcp-servers)
+La definición se copia a memoria una sola vez. Cambiar después el JSON no cambia el proceso ya iniciado. Para otra revisión, el host crea otra sesión y otro proceso, evitando mezclar equipos, repositorios o presupuestos.
 
-## Testing the MCP Server
+## Configuración estable del servidor
 
-Once configured, you can ask Copilot Chat for a random number, for example, `Give me 3 random numbers`. It should prompt you to use the `get_random_number` tool on the `McpFileInspector` MCP server and show you the results.
+appsettings.json conserva:
 
-## Publishing to NuGet.org
+- AllowedExtensions.
+- ExcludedDirectories.
+- ExcludedExtensions: incluye sufijos compuestos como .min.js.
+- ExcludedFiles: nombres y patrones como *.generated.cs.
+- CodeContextOptions: límites de llamadas, segundos, bytes de contenido, tamaño por lectura y cantidad de archivos a listar.
 
-1. Run `dotnet pack -c Release` to create the NuGet package
-2. Publish to NuGet.org with `dotnet nuget push bin/Release/*.nupkg --api-key <your-api-key> --source https://api.nuget.org/v3/index.json`
+No contiene AllowedRoots ni nombres/rutas de repositorios. Los límites deben ser positivos y los filtros se comparan sin distinguir mayúsculas. appsettings.json se carga junto al ejecutable, independientemente del directorio de trabajo del cliente.
 
-## Using the MCP Server from NuGet.org
+MaxSeconds comienza con la primera consulta de archivos. MaxBytes contabiliza el contenido UTF-8 procesado para devolver lecturas, listar rutas o buscar dentro de archivos. Una lectura por líneas no entrega el resto del archivo; permite consultar rangos tardíos en archivos grandes. La búsqueda está acotada por tamaño por archivo y puede indicar cobertura parcial.
 
-Once the MCP server package is published to NuGet.org, you can configure it in your preferred IDE. Both VS Code and Visual Studio use the `dnx` command to download and install the MCP server package from NuGet.org.
+MaxDegreeOfParallelism se conserva como opción de compatibilidad; las búsquedas actuales recorren los archivos secuencialmente para controlar el consumo de la sesión.
 
-- **VS Code**: Create a `<WORKSPACE DIRECTORY>/.vscode/mcp.json` file
-- **Visual Studio**: Create a `<SOLUTION DIRECTORY>\.mcp.json` file
+## Arranque
 
-For both VS Code and Visual Studio, the configuration file uses the following server definition:
+```powershell
+dotnet build McpFileInspector/McpFileInspector.csproj -r win-x64 --self-contained false
+dotnet McpFileInspector/bin/Debug/net10.0/win-x64/McpFileInspector.dll --session-file C:/runtime/review-session.json
+```
 
-```json
+También se admite MCP_REVIEW_SESSION_FILE como variable de entorno. Si falta el archivo o el contexto es inválido, el servidor no arranca. El host elimina su archivo temporal cuando termina la sesión.
+
+Los mensajes de diagnóstico van a stderr; stdout queda reservado al protocolo MCP.
+
+Ejemplo de cliente C#:
+
+```csharp
+var transport = new StdioClientTransport(new StdioClientTransportOptions
 {
-  "servers": {
-    "McpFileInspector": {
-      "type": "stdio",
-      "command": "dnx",
-      "args": [
-        "<your package ID here>",
-        "--version",
-        "<your package version here>",
-        "--yes"
-      ]
-    }
-  }
-}
+    Command = "dotnet",
+    Arguments = [serverDllPath, "--session-file", sessionFilePath]
+});
+
+await using var client = await McpClient.CreateAsync(
+    transport, cancellationToken: cancellationToken);
+
+var tools = await client.ListToolsAsync(
+    cancellationToken: cancellationToken);
 ```
 
-## More information
+El ejecutable puede mantenerse como proceso independiente de CodeReviewApp. El host controla las rutas del servidor y de la sesión; ninguna de ellas forma parte de los parámetros de las herramientas del agente.
 
-.NET MCP servers use the [ModelContextProtocol](https://www.nuget.org/packages/ModelContextProtocol) C# SDK. For more information about MCP:
+Las compilaciones de desarrollo usan el runtime instalado; la publicación del servidor conserva PublishSelfContained=true para distribuir un ejecutable autónomo por plataforma.
 
-- [Official Documentation](https://modelcontextprotocol.io/)
-- [Protocol Specification](https://spec.modelcontextprotocol.io/)
-- [GitHub Organization](https://github.com/modelcontextprotocol)
-- [MCP C# SDK](https://csharp.sdk.modelcontextprotocol.io/)
+McpTestConsole recibe el archivo de sesión como primer argumento. El modo --tools-only verifica herramientas y termina antes del ejemplo de llamada al modelo:
 
-## Tools
+```powershell
+dotnet run --project McpTestConsole -- C:/runtime/review-session.json --tools-only
+```
 
-Repository Explorer
-File System
+## Herramientas
 
-Local Server
+- get_review_context: identificador de revisión, repositorios y SHA declarados. No expone rutas locales y anuncia ReadMode=WorkingTree.
+- list_files: archivos permitidos del repositorio de la sesión.
+- search_files: búsqueda de nombres por patrón y subdirectorio relativo.
+- read_file: contenido literal completo o rango de líneas.
+- search_content: texto literal o regex con timeout acotado.
+- get_file_outline: clases, métodos y procedimientos de C#, VB.NET, SQL, JS y TS.
+- get_session_summary: llamadas, bytes, tiempo y ubicaciones relativas de consultas completadas.
 
-- ListFiles
-- ReadFile
-- SearchFiles
-- SearchContent
-  
-  Git
-  
-  Segunda fase
-- GetDiff
-- GetCommit
-- GetFileHistory
-- GetChangedFiles
-  
-  Azure Storage
-  
-  Tercera fase
-- ListBlobs
-- ReadBlob
-- SearchRepository
+Los nombres de repositorio se obtienen de get_review_context. No hay herramientas para registrar repositorios, alterar rutas, cambiar SHA, clonar o modificar archivos.
+
+## Respuestas parciales y errores
+
+read_file devuelve file, content, lines.start, lines.end, source, contentHash, truncated y limitReason. Las líneas son 1-based e inclusivas. El contenido no incorpora mensajes de estado ni reemplaza el código por una explicación.
+
+Listados y búsquedas devuelven colecciones con metadatos de cobertura. Si truncated=true, el consumidor debe solicitar un rango más pequeño o declarar la limitación; no debe tratar ese resultado como contenido completo.
+
+Un rechazo devuelve success=false y un código: ACCESS_DENIED, FILE_NOT_FOUND, INVALID_ARGUMENT, CANCELLED, CALL_LIMIT, BYTE_LIMIT, TIME_LIMIT o REGEX_TIMEOUT. Un error no se presenta como un archivo vacío leído correctamente.
+
+## Pruebas
+
+```powershell
+dotnet test McpFileInspector.Tests/McpFileInspector.Tests.csproj -r win-x64 -p:SelfContained=false
+```
+
+Las pruebas usan directorios temporales aislados; no dependen de C:/GHT ni llaman a modelos, Key Vault o Storage. Incluyen una conexión real cliente-servidor por stdio, validación del alcance, filtros, enlaces de directorio, límites, Unicode, concurrencia, cancelación y rangos de líneas.

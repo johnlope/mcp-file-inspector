@@ -4,6 +4,7 @@ namespace McpFileInspector.Model;
 
 public class McpToolResponse<T>
 {
+    [JsonPropertyName("success")]
     public bool Success { get; init; }
 
     [JsonPropertyName("results"), 

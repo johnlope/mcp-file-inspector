@@ -12,7 +12,9 @@ public sealed record FileSymbol(
 public sealed record FileOutlineResult(
     [property: JsonPropertyName("file")] string File,
     [property: JsonPropertyName("totalLines")] int TotalLines,
-    [property: JsonPropertyName("symbols")] IReadOnlyList<FileSymbol> Symbols
+    [property: JsonPropertyName("symbols")] IReadOnlyList<FileSymbol> Symbols,
+    [property: JsonPropertyName("truncated")] bool Truncated = false,
+    [property: JsonPropertyName("limitReason")] string? LimitReason = null
 );
 
 public sealed record SessionSummary(
@@ -20,4 +22,8 @@ public sealed record SessionSummary(
     [property: JsonPropertyName("totalBytesRead")] long TotalBytesRead,
     [property: JsonPropertyName("elapsedSeconds")] double ElapsedSeconds,
     [property: JsonPropertyName("queries")] IReadOnlyList<McpFileInspector.Abstractions.CodeQueryRecord> Queries
-);
+)
+{
+    [JsonPropertyName("reviewRequestId")]
+    public Guid ReviewRequestId { get; init; }
+}

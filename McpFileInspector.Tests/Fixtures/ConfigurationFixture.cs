@@ -1,27 +1,50 @@
 using McpFileInspector.Configurations;
-using Microsoft.Extensions.Configuration;
+using McpFileInspector.Services;
 
 namespace McpFileInspector.Tests.Fixtures;
 
-public class ConfigurationFixture
+public sealed class ConfigurationFixture : IDisposable
 {
-    public IConfiguration Configuration { get; }
-    public CodeContextOptions CodeContextOptions { get; }
-    public McpConfiguration McpConfiguration { get; }
+    public string Root { get; } = Path.Combine(Path.GetTempPath(), "McpInspectorTests-" + Guid.NewGuid().ToString("N"));
+    public CodeContextOptions CodeContextOptions { get; } = new();
+    public McpConfiguration McpConfiguration { get; } = new()
+    {
+        AllowedExtensions = new(StringComparer.OrdinalIgnoreCase) { ".cs", ".vb", ".sql", ".js", ".json" },
+        ExcludedDirectories = new(StringComparer.OrdinalIgnoreCase) { "bin", "obj", ".git" },
+        ExcludedExtensions = new(StringComparer.OrdinalIgnoreCase) { ".min.js" },
+        ExcludedFiles = new(StringComparer.OrdinalIgnoreCase) { "appsettings.json", "*.generated.cs" }
+    };
+    public ReviewSession Session { get; }
 
     public ConfigurationFixture()
     {
-        Configuration = new ConfigurationBuilder()
-            .SetBasePath(AppContext.BaseDirectory)
-            .AddJsonFile("appsettings.json", optional: false)
-            .Build();
+        Directory.CreateDirectory(Root);
+        Session = new(new ReviewSessionDefinition(Guid.NewGuid(),
+            [new(Guid.NewGuid(), "TestRepo", Root, new string('a', 40), new string('b', 40))]));
+    }
 
-        CodeContextOptions = Configuration
-            .GetSection(CodeContextOptions.SectionName)
-            .Get<CodeContextOptions>() ?? new CodeContextOptions();
+    public string Write(string relativePath, string content)
+    {
+        var path = Path.GetFullPath(Path.Combine(Root, relativePath));
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, content);
+        return path;
+    }
 
-        McpConfiguration = Configuration
-            .GetSection(McpConfiguration.SectionName)
-            .Get<McpConfiguration>() ?? new McpConfiguration();
+    public PathValidator Paths() => new(Session, new FileReadPolicy(McpConfiguration));
+
+    public (FileService Files, QueryBudget Budget) Create(TimeProvider? clock = null)
+    {
+        var budget = new QueryBudget(CodeContextOptions, clock ?? TimeProvider.System, Session);
+        return (new(CodeContextOptions, budget, Paths()), budget);
+    }
+
+    public void Dispose()
+    {
+        var fullPath = Path.GetFullPath(Root);
+        if (!fullPath.StartsWith(Path.Combine(Path.GetTempPath(), "McpInspectorTests-"), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Unexpected fixture cleanup target.");
+
+        Directory.Delete(fullPath, recursive: true);
     }
 }

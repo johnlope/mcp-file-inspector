@@ -1,88 +1,92 @@
-using System;
-using System.IO;
-using FluentAssertions;
-using McpFileInspector.Configurations;
-using McpFileInspector.Services;
 using McpFileInspector.Tests.Fixtures;
-using Xunit;
 
 namespace McpFileInspector.Tests;
 
 public class PathValidatorTests
 {
-    private readonly IPathValidator _pathValidator;
-    private readonly string _tempRepoDir;
-
-    public PathValidatorTests()
+    [Fact]
+    public void AcceptsExistingAllowedFile()
     {
-        // Creamos una carpeta temporal aislada y real para pruebas unitarias sin depender de rutas fijas del disco
-        _tempRepoDir = Path.Combine(Path.GetTempPath(), "McpPathValidatorTests_" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_tempRepoDir);
+        using var fixture = new ConfigurationFixture();
+        var file = fixture.Write("src/test.cs", "class Test {}");
+        Assert.Equal(file, fixture.Paths().ValidateAndResolvePath("TestRepo", "src/test.cs"));
+    }
 
-        var config = new McpConfiguration
+    [Fact]
+    public void RepositoryMustBeInHostSession()
+    {
+        using var fixture = new ConfigurationFixture();
+        Assert.Throws<UnauthorizedAccessException>(() => fixture.Paths().GetRepositoryRoot("OtherRepo"));
+    }
+
+    [Theory]
+    [InlineData("../outside.cs")]
+    [InlineData("../root-sibling/file.cs")]
+    [InlineData("C:/Windows/test.cs")]
+    [InlineData("test.cs:alternate-stream")]
+    public void RejectsEscapesAndAbsolutePaths(string relative)
+    {
+        using var fixture = new ConfigurationFixture();
+        Assert.Throws<UnauthorizedAccessException>(() => fixture.Paths().ValidateAndResolvePath("TestRepo", relative));
+    }
+
+    [Fact]
+    public void DoesNotAcceptSiblingWithSamePrefix()
+    {
+        using var fixture = new ConfigurationFixture();
+        Assert.Throws<UnauthorizedAccessException>(() => fixture.Paths().ValidateAbsolutePath(fixture.Root + "-other/test.cs"));
+    }
+
+    [Theory]
+    [InlineData("bin/test.cs")]
+    [InlineData("obj/nested/test.cs")]
+    [InlineData(".git/test.cs")]
+    [InlineData("appsettings.json")]
+    [InlineData("nested/appsettings.json")]
+    [InlineData("sample.generated.cs")]
+    [InlineData("bundle.min.js")]
+    [InlineData("binary.exe")]
+    public void DirectReadCannotBypassFilters(string relative)
+    {
+        using var fixture = new ConfigurationFixture();
+        fixture.Write(relative, "not allowed");
+        Assert.Throws<UnauthorizedAccessException>(() => fixture.Paths().ValidateAndResolvePath("TestRepo", relative));
+    }
+
+    [Fact]
+    public void RejectsMissingFiles()
+    {
+        using var fixture = new ConfigurationFixture();
+        Assert.Throws<FileNotFoundException>(() => fixture.Paths().ValidateAndResolvePath("TestRepo", "missing.cs"));
+    }
+
+    [Fact]
+    public void RejectsDirectoryLinkOutsideRepository()
+    {
+        using var fixture = new ConfigurationFixture();
+        using var other = new ConfigurationFixture();
+        other.Write("outside.cs", "outside");
+        var link = Path.Combine(fixture.Root, "linked");
+
+        if (OperatingSystem.IsWindows())
         {
-            AllowedRoots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["TestRepo"] = _tempRepoDir
-            }
-        };
+            var start = new System.Diagnostics.ProcessStartInfo("cmd.exe") { UseShellExecute = false, CreateNoWindow = true };
+            foreach (var argument in new[] { "/c", "mklink", "/J", link, other.Root }) start.ArgumentList.Add(argument);
+            using var process = System.Diagnostics.Process.Start(start)!;
+            process.WaitForExit();
+            Assert.Equal(0, process.ExitCode);
+        }
+        else Directory.CreateSymbolicLink(link, other.Root);
 
-        _pathValidator = new PathValidator(config);
-    }
-
-    [Fact]
-    public void Constructor_ShouldInitializeSuccessfully()
-    {
-        Assert.NotNull(_pathValidator);
-    }
-
-    [Fact]
-    public void GetRepositoryRoot_WithUnknownRepo_ShouldThrowUnauthorizedAccessException()
-    {
-        var action = () => _pathValidator.GetRepositoryRoot("RepoInexistente");
-        action.Should().Throw<UnauthorizedAccessException>()
-            .WithMessage("*Repository not allowed*");
-    }
-
-    [Fact]
-    public void GetRepositoryRoot_WithNullOrEmpty_ShouldThrowArgumentException()
-    {
-        var action = () => _pathValidator.GetRepositoryRoot("");
-        action.Should().Throw<ArgumentException>();
-    }
-
-    [Fact]
-    public void ValidateAndResolvePath_WithValidRoot_ShouldReturnCanonicalFullPath()
-    {
-        var result = _pathValidator.ValidateAndResolvePath("TestRepo", "");
-        result.Should().Be(Path.GetFullPath(_tempRepoDir));
-    }
-
-    [Fact]
-    public void ValidateAndResolvePath_WithValidExistingFile_ShouldResolveCorrectly()
-    {
-        var testFile = Path.Combine(_tempRepoDir, "subfolder", "test.cs");
-        Directory.CreateDirectory(Path.GetDirectoryName(testFile)!);
-        File.WriteAllText(testFile, "// content");
-
-        var result = _pathValidator.ValidateAndResolvePath("TestRepo", "subfolder/test.cs");
-        result.Should().Be(Path.GetFullPath(testFile));
-    }
-
-    [Fact]
-    public void ValidateAndResolvePath_WhenPathDoesNotExist_ShouldThrowFileNotFoundException()
-    {
-        var action = () => _pathValidator.ValidateAndResolvePath("TestRepo", "archivo_que_no_existe.cs");
-        action.Should().Throw<FileNotFoundException>();
-    }
-
-    [Fact]
-    public void ValidateAndResolvePath_WithPathTraversalAttempt_ShouldThrowUnauthorizedAccessException()
-    {
-        // Intento de escapar de la raíz con ../..
-        var action = () => _pathValidator.ValidateAndResolvePath("TestRepo", @"..\..\windows\system32\calc.exe");
-        action.Should().Throw<UnauthorizedAccessException>()
-            .WithMessage("*outside the repository boundaries*");
+        try
+        {
+            Assert.Throws<UnauthorizedAccessException>(() => fixture.Paths().ValidateAndResolvePath("TestRepo", "linked/outside.cs"));
+        }
+        finally
+        {
+            // Retirar solo el enlace creado en este fixture, sin seguir ni borrar su destino.
+            Assert.StartsWith(fixture.Root + Path.DirectorySeparatorChar, link);
+            Directory.Delete(link);
+        }
     }
 }
-

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using McpFileInspector.Services;
 
 namespace McpFileInspector.Model; // o McpFileInspector.Common
 
@@ -22,6 +23,8 @@ public static class McpResponse
     {
         var (code, message) = ex switch
         {
+            QueryLimitException limit => (limit.Code, limit.Message),
+            OperationCanceledException => ("CANCELLED", "The query was cancelled."),
             ArgumentException => ("INVALID_ARGUMENT", ex.Message),
             FileNotFoundException => ("FILE_NOT_FOUND", "The requested file was not found."),
             UnauthorizedAccessException => ("ACCESS_DENIED", "Access to the requested resource was denied."),

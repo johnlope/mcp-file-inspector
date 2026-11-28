@@ -1,3 +1,5 @@
+using System.Text;
+using McpFileInspector.Model;
 using McpFileInspector.Services;
 using McpFileInspector.Tests.Fixtures;
 
@@ -5,118 +7,151 @@ namespace McpFileInspector.Tests;
 
 public class FileServiceTests
 {
-    private readonly FileService _fileService;
-
-    public FileServiceTests()
+    [Fact]
+    public void ListsOnlyAllowedRelativePaths()
     {
-        var fixture = new ConfigurationFixture();
-        _fileService = new FileService(fixture.CodeContextOptions, TimeProvider.System, fixture.McpConfiguration);
+        using var fixture = new ConfigurationFixture();
+        fixture.Write("src/Keep.cs", "class Keep {}");
+        fixture.Write("bin/Skip.cs", "class Skip {}");
+        fixture.Write("appsettings.json", "{}");
+        var result = fixture.Create().Files.GetFilteredFiles(fixture.Root);
+        Assert.Equal(["src/Keep.cs"], result.Files);
+        Assert.False(result.Truncated);
     }
 
     [Fact]
-    public void Constructor_ShouldInitializeSuccessfully()
+    public void FileCountLimitIsExplicit()
     {
-        Assert.NotNull(_fileService);
+        using var fixture = new ConfigurationFixture();
+        fixture.CodeContextOptions.MaxFilesToList = 1;
+        fixture.Write("a.cs", "a");
+        fixture.Write("b.cs", "b");
+        var result = fixture.Create().Files.GetFilteredFiles(fixture.Root);
+        Assert.Single(result.Files);
+        Assert.True(result.Truncated);
+        Assert.Equal("FILE_COUNT_LIMIT", result.LimitReason);
     }
 
     [Fact]
-    public void GetFilteredFilesTest()
+    public async Task ReadsLiteralContentWithIndentationAndLineRange()
     {
-        var files = _fileService.GetFilteredFiles("C:/GHT/Test/");
-        Assert.True(files.Count > 0);
+        using var fixture = new ConfigurationFixture();
+        var path = fixture.Write("test.cs", "first\n    literal code\nthird\n");
+        var result = await fixture.Create().Files.ReadFileAsync(path, 2, 2);
+        Assert.Equal("    literal code\n", result.Content);
+        Assert.Equal(new LineRange(2, 2), result.Lines);
+        Assert.Equal("WorkingTree", result.Source);
+        Assert.Equal(64, result.ContentHash!.Length);
+        Assert.False(result.Truncated);
     }
 
     [Fact]
-    public void InvalidPathTest()
+    public async Task ReadsLaterRangeWithoutReturningEntireLargeFile()
     {
-        try
-        {
-            var files = _fileService.GetFilteredFiles("D:/GHT/");
-        }
-        catch (System.IO.DirectoryNotFoundException ex)
-        {
-            Assert.NotNull(ex);
-        }
+        using var fixture = new ConfigurationFixture();
+        fixture.CodeContextOptions.MaxFileSize = 100;
+        var path = fixture.Write("large.cs", string.Join('\n', Enumerable.Range(1, 10000).Select(i => $"    line {i}")));
+        var result = await fixture.Create().Files.ReadFileAsync(path, 9999, 10000);
+        Assert.Equal("    line 9999\n    line 10000", result.Content);
+        Assert.Equal(new LineRange(9999, 10000), result.Lines);
+        Assert.False(result.Truncated);
     }
 
     [Fact]
-    public async Task SearchContentTest()
+    public async Task ByteLimitCountsUtf8AndDoesNotSplitCharacters()
     {
-        var files = await _fileService.SearchContentAsync("C:/GHT/GHT-Reviews", "*.cs", "using Microsoft.AspNetCore.Http", Model.SearchMode.Text);
-        Assert.NotNull(files);       
-        Assert.True(files.Count > 0);
+        using var fixture = new ConfigurationFixture();
+        fixture.CodeContextOptions.MaxBytes = 5;
+        var path = fixture.Write("text.cs", "á😀z");
+        var (files, budget) = fixture.Create();
+        var result = await files.ReadFileAsync(path);
+        Assert.Equal("á", result.Content);
+        Assert.True(result.Truncated);
+        Assert.Equal("BYTE_LIMIT", result.LimitReason);
+        Assert.Equal(Encoding.UTF8.GetByteCount(result.Content!), budget.Summary().TotalBytesRead);
     }
 
     [Fact]
-    public async Task GetFileOutlineAsync_ShouldExtractCSharpSymbolsAndProvideSummary()
+    public async Task PerFileLimitDoesNotPolluteCodeWithStatusMessages()
     {
-        var tempFile = Path.Combine(Path.GetTempPath(), $"OutlineTest_{Guid.NewGuid():N}.cs");
-        var code = """
-            namespace DemoApp;
-
-            public interface IOrderService
-            {
-                void Process();
-            }
-
-            public class OrderService : IOrderService
-            {
-                public async Task<int> CalculateTotalAsync(int orderId)
-                {
-                    return 10;
-                }
-            }
-            """;
-        await File.WriteAllTextAsync(tempFile, code);
-
-        try
-        {
-            var outline = await _fileService.GetFileOutlineAsync(tempFile);
-
-            Assert.NotNull(outline);
-            Assert.Contains(outline.Symbols, s => s.Kind == "interface" && s.Name == "IOrderService");
-            Assert.Contains(outline.Symbols, s => s.Kind == "class" && s.Name == "OrderService");
-            Assert.Contains(outline.Symbols, s => s.Kind == "method" && s.Name == "CalculateTotalAsync");
-
-            var summary = _fileService.GetSessionSummary();
-            Assert.NotNull(summary);
-            Assert.True(summary.TotalCalls > 0);
-            Assert.Contains(summary.Queries, q => q.QueryType == "GetFileOutline");
-        }
-        finally
-        {
-            if (File.Exists(tempFile)) File.Delete(tempFile);
-        }
+        using var fixture = new ConfigurationFixture();
+        fixture.CodeContextOptions.MaxFileSize = 4;
+        var path = fixture.Write("text.cs", "abcdef");
+        var result = await fixture.Create().Files.ReadFileAsync(path);
+        Assert.Equal("abcd", result.Content);
+        Assert.True(result.Truncated);
+        Assert.Equal("FILE_SIZE_LIMIT", result.LimitReason);
+        Assert.DoesNotContain("truncated", result.Content!);
     }
 
     [Fact]
-    public async Task GetFileOutlineAsync_ShouldExtractSqlSymbols()
+    public async Task CallLimitsAreIsolatedBySession()
     {
-        var tempSql = Path.Combine(Path.GetTempPath(), $"OutlineTest_{Guid.NewGuid():N}.sql");
-        var sql = """
-            CREATE PROCEDURE [dbo].[SaveInvoice]
-                @InvoiceId INT
-            AS
-            BEGIN
-                SELECT 1;
-            END;
+        using var first = new ConfigurationFixture();
+        using var second = new ConfigurationFixture();
+        first.CodeContextOptions.MaxCalls = 1;
+        var path = first.Write("a.cs", "a");
+        var files = first.Create().Files;
+        await files.ReadFileAsync(path);
+        var denied = await Assert.ThrowsAsync<QueryLimitException>(() => files.ReadFileAsync(path));
+        Assert.Equal("CALL_LIMIT", denied.Code);
+        Assert.Equal("b", (await second.Create().Files.ReadFileAsync(second.Write("b.cs", "b"))).Content);
+    }
 
-            CREATE VIEW [dbo].[vw_ActiveInvoices] AS
-            SELECT * FROM Invoices;
-            """;
-        await File.WriteAllTextAsync(tempSql, sql);
+    [Fact]
+    public async Task ConcurrentReadsDoNotExceedByteBudget()
+    {
+        using var fixture = new ConfigurationFixture();
+        fixture.CodeContextOptions.MaxBytes = 10;
+        var path = fixture.Write("a.cs", "12345678");
+        var (files, budget) = fixture.Create();
+        var results = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => files.ReadFileAsync(path)));
+        Assert.Equal(10, results.Sum(r => Encoding.UTF8.GetByteCount(r.Content!)));
+        Assert.Equal(10, budget.Summary().TotalBytesRead);
+    }
 
-        try
-        {
-            var outline = await _fileService.GetFileOutlineAsync(tempSql);
+    [Fact]
+    public async Task CancellationIsNotAnEmptySuccessfulRead()
+    {
+        using var fixture = new ConfigurationFixture();
+        var path = fixture.Write("a.cs", "code");
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => fixture.Create().Files.ReadFileAsync(path, cancellation.Token));
+    }
 
-            Assert.NotNull(outline);
-            Assert.Contains(outline.Symbols, s => s.Kind == "PROCEDURE" && s.Name == "dbo.SaveInvoice");
-            Assert.Contains(outline.Symbols, s => s.Kind == "VIEW" && s.Name == "dbo.vw_ActiveInvoices");
-        }
-        finally
-        {
-            if (File.Exists(tempSql)) File.Delete(tempSql);
-        }
+    [Fact]
+    public async Task SearchReturnsMatchingLinesAndDoesNotReadExcludedFiles()
+    {
+        using var fixture = new ConfigurationFixture();
+        fixture.Write("a.cs", "first\n    needle\n");
+        fixture.Write("bin/a.cs", "needle");
+        var result = await fixture.Create().Files.SearchContentAsync(fixture.Root, "*.cs", "needle");
+        var match = Assert.Single(result.Matches);
+        Assert.Equal("    needle", match.Content);
+        Assert.Equal(2, match.Line);
+        Assert.False(result.Truncated);
+    }
+
+    [Theory]
+    [InlineData("a.cs", "public class Order { public void Save() {} }", "Order")]
+    [InlineData("a.sql", "CREATE PROCEDURE [dbo].[SaveInvoice] AS SELECT 1", "dbo.SaveInvoice")]
+    [InlineData("a.vb", "Public Function Calculate() As Integer", "Calculate")]
+    public async Task ExtractsOutlineWithoutChangingLineNumbers(string name, string code, string symbol)
+    {
+        using var fixture = new ConfigurationFixture();
+        var result = await fixture.Create().Files.GetFileOutlineAsync(fixture.Write(name, code));
+        Assert.Contains(result.Symbols, item => item.Name == symbol && item.Line == 1);
+    }
+
+    [Fact]
+    public async Task RejectsInvalidAndUnavailableRanges()
+    {
+        using var fixture = new ConfigurationFixture();
+        var path = fixture.Write("a.cs", "one\n");
+        var files = fixture.Create().Files;
+        await Assert.ThrowsAsync<ArgumentException>(() => files.ReadFileAsync(path, 0, 1));
+        await Assert.ThrowsAsync<ArgumentException>(() => files.ReadFileAsync(path, 2, 1));
+        await Assert.ThrowsAsync<ArgumentException>(() => files.ReadFileAsync(path, 9, 10));
     }
 }

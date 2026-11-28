@@ -10,6 +10,12 @@ class Program
     {
         Console.WriteLine("=== Iniciando cliente de prueba MCP (stdio) ===");
 
+        if (args.Length == 0)
+            throw new ArgumentException("Provide the host review-session.json path as the first argument.");
+
+        var sessionFile = Path.GetFullPath(args[0]);
+        var session = McpFileInspector.Configurations.ReviewSession.Load(sessionFile);
+
         // Ruta al ensamblado del servidor MCP resuelta dinámicamente
         var serverDllPath = typeof(McpFileInspector.Services.FileService).Assembly.Location;
 
@@ -17,7 +23,7 @@ class Program
         var transport = new StdioClientTransport(new StdioClientTransportOptions
         {
             Command = "dotnet",
-            Arguments = [serverDllPath],
+            Arguments = [serverDllPath, "--session-file", sessionFile],
             InheritEnvironmentVariables = true
         });
 
@@ -41,7 +47,7 @@ class Program
         {
             var result = await mcpClient.CallToolAsync("list_files", new Dictionary<string, object?>
             {
-                ["repositoryName"] = "GHT-Reviews" // Directorio de prueba actual
+                ["repositoryName"] = session.Repositories.Keys.First()
             }, cancellationToken: CancellationToken.None);
 
             foreach (var content in result.Content)
@@ -58,6 +64,8 @@ class Program
         }
 
         Console.WriteLine("\n[4] Consola de pruebas finalizada.");
+
+        if (args.Contains("--tools-only")) return;
 
         // 3. Integración con un modelo de IA (Ej: Azure AI Foundry / OpenAI)
 
