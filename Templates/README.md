@@ -18,7 +18,7 @@ Servir como contrato de entrada ligero y optimizado para modelos de lenguaje (Az
 
 3. **`files`**:
    - Cada archivo incluye `path`, `module`, `status` (`modified`, `added`, `deleted`, `renamed`), `language`, métricas de líneas y el `patch` recortado con contexto.
-   - Si un archivo requiere mayor contexto (ej. definición de tipos, métodos llamados), el LLM recurre a las herramientas MCP (`ReadFileAsync`, `GetFileOutline`).
+   - Si un archivo requiere mayor contexto (ej. definición de tipos, métodos llamados), el LLM utiliza `read_file_at_commit`, `search_content_at_commit` y `get_file_diff` con los commits fijados por la sesión del host. Las herramientas originales del directorio de trabajo no constituyen evidencia del snapshot revisado.
 
 4. **`reviewDirectives`**:
    - Directivas o instrucciones de enfoque (`focusAreas`, `instructionsForLlm`) indicándole explícitamente cuándo apoyarse en el MCP `mcp-file-inspector`.

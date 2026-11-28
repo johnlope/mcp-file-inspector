@@ -23,6 +23,9 @@ public static class McpResponse
     {
         var (code, message) = ex switch
         {
+            InstructionReadException instruction => (instruction.Code, instruction.Message),
+            UnsupportedContentException => ("UNSUPPORTED_CONTENT", ex.Message),
+            McpFileInspector.ContextGenerator.Services.GitReadException => ("GIT_READ_ERROR", "The fixed review commits could not be read. Verify the host repository and commits."),
             QueryLimitException limit => (limit.Code, limit.Message),
             OperationCanceledException => ("CANCELLED", "The query was cancelled."),
             ArgumentException => ("INVALID_ARGUMENT", ex.Message),

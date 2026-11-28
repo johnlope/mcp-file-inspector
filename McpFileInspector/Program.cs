@@ -20,6 +20,8 @@ builder.Services
     .AddMcpServer()
     .WithStdioServerTransport()
     .WithTools<RepositoryTools>()
+    .WithTools<GitReviewTools>()
+    .WithTools<ReviewInstructionTools>()
     .WithTools<ReviewSessionTools>();
 
 // Configuración cargada fuertemente tipada desde builder.Configuration
@@ -46,5 +48,10 @@ builder.Services.AddSingleton<FileReadPolicy>();
 builder.Services.AddSingleton<QueryBudget>();
 builder.Services.AddSingleton<IPathValidator, PathValidator>();
 builder.Services.AddSingleton<IFileService, FileService>();
+builder.Services.AddSingleton<GitReviewService>();
+builder.Services.AddSingleton(builder.Configuration.GetSection(InstructionStorageOptions.SectionName)
+    .Get<InstructionStorageOptions>() ?? new InstructionStorageOptions());
+builder.Services.AddSingleton<IInstructionDocumentSource, AzureInstructionDocumentSource>();
+builder.Services.AddSingleton<ReviewInstructionService>();
 
 await builder.Build().RunAsync();

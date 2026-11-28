@@ -40,6 +40,31 @@ class Program
             Console.WriteLine($"   - {tool.Name}: {tool.Description}");
         }
 
+        var instructionIndex = Array.IndexOf(args, "--instructions");
+        if (instructionIndex >= 0)
+        {
+            if (instructionIndex + 1 >= args.Length) throw new ArgumentException("Provide an instruction ID after --instructions.");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var result = await mcpClient.CallToolAsync("get_review_instructions", new Dictionary<string, object?>
+            { ["language"] = args[instructionIndex + 1] }, cancellationToken: timeout.Token);
+            var text = string.Join("", result.Content.OfType<TextContentBlock>().Select(b => b.Text));
+            var instructionResponse = System.Text.Json.JsonSerializer.Deserialize<McpFileInspector.Model.McpToolResponse<McpFileInspector.Services.ReviewInstructions>>(
+                text, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+
+            // Private instruction contents and credentials are deliberately absent from console output.
+            if (!instructionResponse.Success)
+            {
+                Console.WriteLine($"Instructions: {instructionResponse.Error?.Code}: {instructionResponse.Error?.Message}");
+                Environment.ExitCode = 1;
+                return;
+            }
+
+            foreach (var document in instructionResponse.Results!.Documents)
+                Console.WriteLine($"Instructions: {document.Id}; ETag={document.ETag}; Version={document.VersionId ?? "not enabled"}; SHA256={document.ContentHash}; Characters={document.Content.Length}");
+
+            return;
+        }
+
         // 2. Probar la herramienta 'ListFiles'
         Console.WriteLine("\n[3] Probando ejecución directa de la herramienta 'ListFiles'...");
 

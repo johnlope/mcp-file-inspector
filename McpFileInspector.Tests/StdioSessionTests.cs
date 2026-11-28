@@ -10,6 +10,40 @@ namespace McpFileInspector.Tests;
 public class StdioSessionTests
 {
     [Fact]
+    public async Task GitEvidenceAndInstructionCatalogAreAvailableThroughRealStdio()
+    {
+        using var repository = new GitReviewFixture();
+        using var hostFiles = new ConfigurationFixture();
+        var sessionPath = hostFiles.Write("session.json", JsonSerializer.Serialize(new
+        { repository.Session.ReviewRequestId, Repositories = repository.Session.Repositories.Values }));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var transport = new StdioClientTransport(new StdioClientTransportOptions
+        {
+            Command = "dotnet", Arguments = [typeof(FileService).Assembly.Location, "--session-file", sessionPath],
+            WorkingDirectory = hostFiles.Root
+        });
+        await using var client = await McpClient.CreateAsync(transport, cancellationToken: timeout.Token);
+        var tools = await client.ListToolsAsync(cancellationToken: timeout.Token);
+        Assert.Contains(tools, t => t.Name == "get_file_diff");
+        Assert.DoesNotContain("cancellationToken", tools.Single(t => t.Name == "read_file_at_commit").JsonSchema.ToString());
+        var result = await client.CallToolAsync("read_file_at_commit", new Dictionary<string, object?>
+        { ["repositoryName"] = "TestRepo", ["relativeFilePath"] = "src/sample.cs", ["startLine"] = 2, ["endLine"] = 2 }, cancellationToken: timeout.Token);
+        var json = string.Join("", result.Content.OfType<TextContentBlock>().Select(b => b.Text));
+        var response = JsonSerializer.Deserialize<McpToolResponse<GitFileContent>>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Assert.True(response.Success);
+        Assert.Equal(repository.TargetCommit, response.Results!.Commit);
+        Assert.Equal("    int Count = 2;\n", response.Results.Content);
+
+        var catalog = await client.CallToolAsync("list_review_instructions", new Dictionary<string, object?>(), cancellationToken: timeout.Token);
+        var catalogJson = string.Join("", catalog.Content.OfType<TextContentBlock>().Select(b => b.Text));
+        Assert.Contains("csharp", catalogJson);
+        Assert.DoesNotContain("ConnectionString", catalogJson);
+        var denied = await client.CallToolAsync("get_review_instructions", new Dictionary<string, object?>
+        { ["language"] = "https://other/blob.md" }, cancellationToken: timeout.Token);
+        Assert.Contains("INVALID_ARGUMENT", string.Join("", denied.Content.OfType<TextContentBlock>().Select(b => b.Text)));
+    }
+
+    [Fact]
     public async Task ServerReceivesScopeFromHostAndServesToolsWithoutHttpOrModel()
     {
         using var repository = new ConfigurationFixture();

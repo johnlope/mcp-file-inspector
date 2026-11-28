@@ -200,63 +200,11 @@ public partial class FileService(CodeContextOptions limits, QueryBudget budget, 
     private async Task<SearchResult> ReadCoreAsync(string file, int first, int? last, CancellationToken cancellationToken)
     {
         var path = paths.ValidateAbsolutePath(file);
-        var selected = new StringBuilder();
-        var lineNumber = 1;
-        var stopped = false;
-
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
             bufferSize: 4096, useAsync: true);
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        var buffer = new char[4096];
 
-        while (!stopped)
-        {
-            budget.Check(cancellationToken);
-
-            var read = await reader.ReadAsync(buffer.AsMemory(), cancellationToken);
-            if (read == 0) break;
-
-            for (var index = 0; index < read; index++)
-            {
-                var character = buffer[index];
-
-                if (lineNumber >= first && (!last.HasValue || lineNumber <= last))
-                    selected.Append(character);
-
-                if (selected.Length > limits.MaxFileSize)
-                {
-                    stopped = true;
-                    break;
-                }
-
-                if (character == '\n')
-                {
-                    lineNumber++;
-                    if (last.HasValue && lineNumber > last) { stopped = true; break; }
-                }
-            }
-        }
-
-        var raw = selected.ToString();
-
-        if (raw.Length == 0 && first > 1)
-            throw new ArgumentException("The start line is beyond the available file content.");
-
-        var bounded = budget.TakeContent(raw, limits.MaxFileSize);
-        var truncated = bounded.Truncated || selected.Length > limits.MaxFileSize;
-        var reason = bounded.LimitReason ?? (truncated ? "FILE_SIZE_LIMIT" : null);
-        var content = bounded.Content;
-        var end = content.Length == 0 ? first : first + content.Count(c => c == '\n') - (content.EndsWith('\n') ? 1 : 0);
-
-        return new SearchResult
-        {
-            File = paths.GetRelativePath(path),
-            Content = content,
-            ContentHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(content))).ToLowerInvariant(),
-            Lines = content.Length == 0 ? null : new LineRange(first, end),
-            Truncated = truncated,
-            LimitReason = reason
-        };
+        return await LiteralContentReader.ReadAsync(stream, paths.GetRelativePath(path), first, last,
+            limits.MaxFileSize, budget, cancellationToken);
     }
 
     private static FileSymbol? ParseVisualBasicSymbol(string line, int number)

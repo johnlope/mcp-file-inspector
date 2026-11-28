@@ -44,7 +44,7 @@ public class ReviewSessionTests
         Assert.Contains(fixture.Session.ReviewRequestId.ToString(), payload);
         Assert.DoesNotContain("LocalPath", payload);
         Assert.DoesNotContain(fixture.Root, payload);
-        Assert.Equal("WorkingTree", tools.GetReviewContext().Results!.ReadMode);
+        Assert.Contains("GitCommit", tools.GetReviewContext().Results!.ReadMode);
     }
 
     [Fact]
