@@ -6,4 +6,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>  
 
+  <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+    <DebugType>portable</DebugType>
+    <DebugSymbols>true</DebugSymbols>
+  </PropertyGroup>
+
 </Project>

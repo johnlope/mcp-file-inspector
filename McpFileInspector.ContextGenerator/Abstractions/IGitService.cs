@@ -12,5 +12,6 @@ public interface IGitService
 	Task<GitCommit?> LogSummaryAsync(string commitSha, CancellationToken cancellationToken = default);
 	Task<IReadOnlyList<string>> DiffNameOnlyAsync(string baseCommit, string targetCommit, CancellationToken cancellationToken = default);
 	Task<IReadOnlyList<GitFile>> DiffNameStatusAsync(string baseCommit, string targetCommit, CancellationToken cancellationToken = default);
+	Task<IReadOnlyList<GitCommit>> LogCommitsWithFilesAsync(string baseCommit, string targetCommit, CancellationToken cancellationToken = default);
 	
 }

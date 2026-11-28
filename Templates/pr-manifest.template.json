@@ -19,9 +19,7 @@
     "modulesChanged": [
       "WebFlowers.Application.Logistics",
       "DataBase/WebFlowers/Schema Objects/Schemas"
-    ],
-    "hasDatabaseChanges": true,
-    "hasBreakingChangesCandidate": false
+    ]
   },
   "files": [
     {
@@ -51,13 +49,5 @@
       "deletions": 2,      
       "patch": "@@ -40,7 +40,13 @@ CREATE PROCEDURE [TruckReservation].[SaveInvoice]\n     @InvoiceNumber VARCHAR(50),\n+    @LabelStatus VARCHAR(20) = 'PENDING'\n AS\n BEGIN\n     SET NOCOUNT ON;\n+    UPDATE [TruckReservation].[tblInvoices]\n+    SET [Status] = @LabelStatus\n+    WHERE [InvoiceNumber] = @InvoiceNumber;\n END"
     }
-  ],  
-  "reviewDirectives": {
-    "focusAreas": [
-      "SQL parameter injection and transaction safety",
-      "Null checks on public service contracts",
-      "Contract and database compatibility across teams"
-    ],
-    "instructionsForLlm": "Review the patch first. If context around modified symbols or schema tables is needed, call McpReadFileAsync with startLine and endLine."
-  }
+  ]
 }

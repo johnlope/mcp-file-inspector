@@ -13,7 +13,7 @@ public class ContextBuilder : IContextBuilder
         this.gitService = gitService;
         this.filterService = filterService;
     }
-
+    
     public async Task<ReviewManifest> BuildReviewManifestAsync(string baseCommit, string targetCommit, ReviewSpecialty specialty = ReviewSpecialty.All, CancellationToken cancellationToken = default)
     {
         IReadOnlyList<string> commits = await gitService.LogCommitsAsync(baseCommit, targetCommit, cancellationToken);
@@ -44,7 +44,7 @@ public class ContextBuilder : IContextBuilder
         }
 
         IReadOnlyList<string> modulesChanged = filteredFiles
-            .Select(f => f.Path!.Contains('/') ? f.Path.Split('/')[0] : "(root)")
+            .Select(f => f.Module!)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
@@ -58,7 +58,7 @@ public class ContextBuilder : IContextBuilder
             {
                 BaseCommit = baseCommit,
                 TargetCommit = targetCommit,
-                Commits = commits                 
+                Commits = commits
             },
             Summary = new Summary
             {
@@ -67,7 +67,7 @@ public class ContextBuilder : IContextBuilder
                 TotalFilesChanged = filteredFiles.Count,
                 ModulesChanged = modulesChanged
             },
-            Files = filteredFiles           
+            Files = filteredFiles
         };
     }
 

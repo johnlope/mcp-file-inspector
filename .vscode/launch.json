@@ -1,0 +1,12 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "C#: McpTestConsole",
+            "type": "dotnet",
+            "request": "launch",
+            "projectPath": "${workspaceFolder}\\McpTestConsole\\McpTestConsole.csproj",
+            "launchConfigurationId": "TargetFramework=;McpTestConsole"
+        }
+    ]
+}

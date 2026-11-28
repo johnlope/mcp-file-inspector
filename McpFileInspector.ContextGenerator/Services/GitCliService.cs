@@ -71,7 +71,8 @@ public class GitCliService : IGitService
                 filesStatusList.Add(new GitFile
                 {
                     Status = ParseGitStatus(statusCode),
-                    Path = filePath
+                    Path = filePath,
+                    Module = filePath!.Contains('/') ? filePath.Split('/')[0] : "(root)"
                 });
             }
         }
@@ -172,6 +173,53 @@ public class GitCliService : IGitService
         }
 
         return revList;
+    }
+
+    public async Task<IReadOnlyList<GitCommit>> LogCommitsWithFilesAsync(string baseCommit, string targetCommit, CancellationToken cancellationToken = default)
+    {
+        string logCommitsWithFilesCommand = GitCommands.LogCommitsWithFiles(baseCommit, targetCommit);
+        string logCommitsWithFilesRaw = await processRunner.ExecuteAsync(logCommitsWithFilesCommand, cancellationToken);
+
+        var commits = new List<GitCommit>();
+        GitCommit? currentCommit = null;
+
+        var lines = logCommitsWithFilesRaw?.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            ?? Array.Empty<string>();
+
+        foreach (var rawLine in lines)
+        {
+            var line = rawLine.Trim();
+            if (string.IsNullOrEmpty(line)) continue;
+
+            if (line.StartsWith("COMMIT::"))
+            {
+                var parts = line["COMMIT::".Length..].Split('|');
+                currentCommit = new GitCommit()
+                {
+                    Sha = parts[0],
+                    Author = parts[2],
+                    Email = parts[3],
+                    Message = parts[4],
+                    Files = []
+                };
+
+                commits.Add(currentCommit);
+            }
+            else if (currentCommit != null)
+            {
+                var fileParts = line.Split('\t');
+                var status = fileParts[0];
+                var path = fileParts.Length > 2 ? fileParts[2] : fileParts[1]; // Maneja renombrados (R100)                
+
+                currentCommit.Files.Add(new GitFile()
+                {
+                    Path = path,
+                    Status = ParseGitStatus(status)
+                });
+            }
+        }
+
+        return commits;
     }
 
     private static string ParseGitStatus(string? gitStatus)
